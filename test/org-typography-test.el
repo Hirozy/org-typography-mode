@@ -321,10 +321,6 @@
       (should-not (org-typography-test--decorations 'display))
       (should (equal "│" (overlay-get foreign 'display)))
       (delete-overlay foreign))
-    (setq-local valign-mode t)
-    (font-lock-fontify-region 1 (point-max))
-    (should-not (org-typography-test--decorations 'display))
-    (setq-local valign-mode nil)
     (font-lock-fontify-region 1 (point-max))
     (should (= 1 (length (org-typography-test--decorations 'display))))))
 
@@ -487,9 +483,9 @@
         (should-not (assq 'fixed-pitch face-remapping-alist))
         (should-not (member :family (flatten-tree face-remapping-alist)))))))
 
-(ert-deftest org-typography-defers-to-mixed-pitch ()
+(ert-deftest org-typography-variable-pitch-can-be-disabled ()
   (org-typography-test--buffer "正文 Body\n"
-    (setq-local mixed-pitch-mode t
+    (setq-local org-typography-features (remq 'variable-pitch org-typography-features)
                 org-typography-han-fonts '("Test Han")
                 org-typography-prose-fonts '("Test Latin"))
     (org-typography-mode 1)

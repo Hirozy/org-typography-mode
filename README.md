@@ -55,7 +55,7 @@ For a manual trial, omit the hook and use the toggle in an Org buffer. To load t
 
 ### Fonts
 
-Both font lists default to `nil`. Writing and Reading use the Emacs `variable-pitch` and `fixed-pitch` faces without selecting font families or changing frame fontsets. The mode respects an existing buffer face and lets mixed-pitch handle fonts when active. Remove `variable-pitch` from `org-typography-features` to manage both faces yourself.
+Both font lists default to `nil`. Writing and Reading use the Emacs `variable-pitch` and `fixed-pitch` faces without selecting font families or changing frame fontsets. The mode preserves an existing buffer face. Remove `variable-pitch` from `org-typography-features` to manage both faces yourself.
 
 If you want specific prose fonts, supply your own lists. Each list uses its first installed family. The Latin fallback applies only when `variable-pitch` is a generic sans family. The Han choice covers prose and headings, including text after curly quotes and dashes. Code and tables keep their fixed-pitch settings.
 
@@ -105,21 +105,19 @@ On graphical displays, `table-align` adjusts the display width of the final spac
 
 Start with an aligned Org table. If a cell has no trailing space or its text already extends past the target column, this method cannot fit it. Rows with hidden text or other display substitutions are skipped. A font with two Latin cells per Han character remains useful on text terminals. Remove `table-align` from `org-typography-features` to disable compensation.
 
-### Sharing the buffer with other modes
+### Choosing features
 
-- [org-modern](https://github.com/minad/org-modern) can provide stars, tags, checkboxes, timestamps and block decorations. Its controls remain independent.
-- If visual-fill-column is already active, it keeps control of margins. To delegate margins permanently, remove `margins` from `org-typography-features`.
-- For org-padding, remove `heading-spacing`. For pangu-spacing, keep `org-typography-cjk-spacing` at nil.
-- Table compensation yields to [valign](https://github.com/casouri/valign) and org-modern's table styling. Wide tables and source lines can still wrap. Switch to `compact` for more room.
-- Existing line and wrap prefixes take precedence. Disable `list-indent`, `quote-indent`, `tags` or `metadata` individually to keep the corresponding formatting.
-
-To delegate selected features in just one buffer, evaluate this in the active Org buffer.
+Remove individual features from `org-typography-features` to keep the original formatting. For example, to keep the existing margins and heading spacing in just one Org buffer, evaluate the following there.
 
 ```emacs-lisp
 (setq-local org-typography-features
             (remq 'margins (remq 'heading-spacing org-typography-features)))
 (org-typography-refresh)
 ```
+
+### Using org-modern
+
+[org-modern](https://github.com/minad/org-modern) can style stars, tags, checkboxes, timestamps, tables and block markers. When its tag or table styling is active, org-typography-mode skips the corresponding adjustment. Existing line and wrap prefixes take precedence. Wide tables and source lines can still wrap. Switch to `compact` for more room.
 
 ## Development
 

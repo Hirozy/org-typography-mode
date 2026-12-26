@@ -69,13 +69,11 @@ Org 表格里，同一列的竖线可能在文本中对齐，在屏幕上却错�
 
 这项补偿适用于已经整理过的普通 Org 表格。单元格没有尾部空格、内容超过目标列宽或表格在窄窗口中折行时，竖线仍可能错开。程序会跳过含隐藏文字或其他显示替换的行。终端里建议选用一个汉字恰好占两个英文字符宽度的等宽字体。
 
-## 与其他模式一起使用
+## 与 org-modern 一起使用
 
-同一项排版尽量只交给一个工具。使用 [visual-fill-column](https://github.com/joostkremers/visual-fill-column) 时让它管理窗口边距。已经使用 [mixed-pitch](https://gitlab.com/jabranham/mixed-pitch) 时可以沿用原有字体设置。使用 [org-padding](https://github.com/TonCherAmi/org-padding) 时关闭标题间距功能。
+当 org-modern 的标签或表格样式生效时，本包会跳过对应的标签定位或表格对齐。可从 `org-typography-features` 中移除 `table-align`、`tags`、`list-indent`、`quote-indent` 或 `metadata`，单独关闭相应功能。
 
-当 [valign](https://github.com/casouri/valign) 或 org-modern 的表格样式生效时，本包让它们处理表格。使用 [pangu-spacing](https://github.com/coldnew/pangu-spacing) 时保持本包的中英文间距关闭。可从 `org-typography-features` 中移除 `table-align`、`tags`、`list-indent`、`quote-indent` 或 `metadata`，单独关闭相应功能。
-
-[org-modern 的兼容性说明](https://github.com/minad/org-modern#incompatibilities) 提到，Org 缩进会影响代码块边缘装饰，自动折行可能使标题标签换行。排版层应保留其他包的折叠、缩进、标签和代码块标记。
+[org-modern 的兼容性说明](https://github.com/minad/org-modern#incompatibilities) 提到，Org 缩进会影响代码块边缘装饰，自动折行可能使标题标签换行。
 
 ## 默认参数
 

@@ -67,7 +67,7 @@ aspect of the existing layout alone."
          variable-pitch cjk-wrap table-align metadata quote-indent
          list-indent tags detail-sizes keep-units avoid-runts)
   "Features managed by the mode, subject to the selected preset.
-Remove a feature to let a different package control it.
+Remove a feature to disable that part of the layout.
 Call `org-typography-refresh' to apply changes to the current buffer."
   :type '(set (const wrap) (const margins) (const line-spacing)
               (const headings) (const heading-spacing) (const paragraph-spacing)
@@ -182,8 +182,7 @@ Only a single ordinary space is eligible.  Nil disables this feature."
 (defun org-typography--faces ()
   "Apply local font choices and relative heading sizes."
   (when (and (memq 'variable-pitch org-typography-features)
-             (org-typography--get :variable-pitch)
-             (not (bound-and-true-p mixed-pitch-mode)))
+             (org-typography--get :variable-pitch))
     ;; Each cookie must have a distinct identity, even when another mode
     ;; already remaps a face to the same font.
     (unless (bound-and-true-p buffer-face-mode)
@@ -309,8 +308,7 @@ sibling has already been refitted in this redisplay cycle."
 (defun org-typography--margins ()
   "Set up independent margins for each window."
   (when (and (memq 'margins org-typography-features)
-             (or (org-typography--get :width) (org-typography--get :measure))
-             (not (bound-and-true-p visual-fill-column-mode)))
+             (or (org-typography--get :width) (org-typography--get :measure)))
     (add-hook 'window-size-change-functions #'org-typography--fit-all nil t)
     (add-hook 'window-buffer-change-functions #'org-typography--forget nil t)
     (add-hook 'text-scale-mode-hook #'org-typography--fit-all nil t)
@@ -567,9 +565,8 @@ uses the actual fixed-pitch face width, so it follows text scaling."
 
 (defun org-typography--align-tables (limit)
   "Adjust existing cell padding up to LIMIT in ordinary Org tables."
-  (unless (or (bound-and-true-p valign-mode)
-              (and (bound-and-true-p org-modern-mode)
-                   (bound-and-true-p org-modern-table)))
+  (unless (and (bound-and-true-p org-modern-mode)
+               (bound-and-true-p org-modern-table))
     (let ((table-end (point)) stops)
       (while (re-search-forward "^[ \t]*|" limit t)
         (let ((end (min limit (line-end-position))))
