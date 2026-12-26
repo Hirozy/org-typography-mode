@@ -141,6 +141,102 @@
     (font-lock-fontify-region (point-min) (point-max))
     (should-not (org-typography-test--decorations))))
 
+(ert-deftest org-typography-technical-word-boundaries ()
+  (org-typography-test--buffer
+      (concat "选择C++开发与C#语言，提升10%后，载入GPU数据。\n"
+              "保留 C++ 空格和 ~选C++写~ 以及 =增10%后=\n"
+              "[[https://example.org/][在C#中]]\n| 提升10%后 |\n")
+    (setq-local org-typography-cjk-spacing 0.35)
+    (org-typography-mode 1)
+    (font-lock-ensure)
+    (should (equal (org-typography-test--pairs)
+                   '("择C" "+开" "与C" "#语" "升1" "%后" "入G" "U数")))))
+
+(ert-deftest org-typography-units-preserve-source-and-markup ()
+  (org-typography-test--buffer
+      (concat "* 128 GB\n容量128 GB和12.8 ms，带宽1.2 GB/s。\n"
+              "错例 5 msx 6 gb 7  ms 8 GB123 9\tGB\n"
+              "代码 ~2 GB~ =3 ms= [[https://example.org][4 GB]]\n"
+              "| 128 GB |\n#+begin_src text\n99 GB\n#+end_src\n")
+    (let ((original (buffer-string)) (org-typography-features '(keep-units)))
+      (org-typography-mode 1)
+      (dotimes (_ 2)
+        (font-lock-fontify-region 1 (point-max))
+        (let ((joins (org-typography-test--decorations 'after-string)))
+          (should (= 3 (length joins)))
+          (dolist (ov joins)
+            (should (= (line-number-at-pos (overlay-start ov)) 2))
+            (should (= 1 (- (overlay-end ov) (overlay-start ov))))
+            (should (eq ?\s (char-after (overlay-start ov))))
+            (should-not (invisible-p (overlay-start ov)))
+            (should (equal "\u00a0" (overlay-get ov 'after-string)))
+            (should (get-text-property 0 'display (overlay-get ov 'after-string)))
+            (should (get-text-property 0 'cursor (overlay-get ov 'after-string))))))
+      (goto-char 1)
+      (search-forward "12.8 ms")
+      (should (equal original (buffer-string)))
+      (should-not (buffer-modified-p))
+      (setq-local org-typography-units nil)
+      (org-typography-refresh)
+      (font-lock-ensure)
+      (should-not (org-typography-test--decorations)))))
+
+(ert-deftest org-typography-units-respect-existing-display ()
+  (org-typography-test--buffer "10 mm\n"
+    (let ((other (make-overlay 3 4)))
+      (overlay-put other 'display " ")
+      (org-typography-mode 1)
+      (font-lock-ensure)
+      (should-not (org-typography-test--decorations 'after-string))
+      (org-typography-mode -1)
+      (should (overlay-buffer other)))))
+
+(ert-deftest org-typography-units-check-number-boundaries ()
+  (org-typography-test--buffer
+      (concat "IPv4 A record, HBM3 GB, F32 GB, v2.1 GHz, GPU_2 W.\n\n"
+              "容量1,024 GB，耗时0.25 ms。 ~需 1 GB~\n\n"
+              "延迟 12 ms 和 ~另需 4 GB~ 以及 [[file:test][5 GB]]。\n")
+    (let ((org-typography-features '(keep-units)))
+      (org-typography-mode 1)
+      (font-lock-ensure)
+      (let ((joins (org-typography-test--decorations 'after-string)))
+        (should (= 3 (length joins)))
+        (dolist (number '("1,024" "0.25" "12"))
+          (goto-char (point-min))
+          (search-forward number)
+          (should (get-char-property (point) 'after-string)))))))
+
+(ert-deftest org-typography-english-final-word-in-reading ()
+  (org-typography-test--buffer
+      "Keep this line\nin the same paragraph.\n\n#+begin_example\nFinal word.\n#+end_example\n"
+    (org-typography-set-preset 'reading)
+    (font-lock-ensure)
+    (let ((joins (org-typography-test--decorations 'after-string)))
+      (should (= (length joins) 1))
+      (should (= (line-number-at-pos (overlay-start (car joins))) 2)))
+    (org-typography-set-preset 'writing)
+    (font-lock-ensure)
+    (should-not (org-typography-test--decorations 'after-string))))
+
+(ert-deftest org-typography-measure-fallback-and-options ()
+  (org-typography-test--buffer "one ~two~\n"
+    (setq-local org-typography-presets
+                '((valid :width 63 :measure (alphabet . 2.8) :inline-code-height 0.96)
+                  (bad :measure (unknown . 2))
+                  (zero :measure (han . 0)) (invalid :caption-height -0.90)))
+    (org-typography-set-preset 'valid)
+    (should (= (org-typography--measure (selected-window))
+               (* 63 (window-font-width nil 'fixed-pitch))))
+    (cl-letf (((symbol-function 'org-typography--sample-width)
+               (lambda (_win unit) (and (eq unit 'alphabet) 150))))
+      (should (= 420 (org-typography--measure (selected-window)))))
+    (dolist (face '(org-code org-verbatim))
+      (should (member '(:height 0.96) (assq face face-remapping-alist))))
+    (should-not (member '(:height 0.96) (assq 'org-block face-remapping-alist)))
+    (dolist (bad '(bad zero invalid))
+      (should-error (org-typography-set-preset bad) :type 'user-error))
+    (should (eq org-typography-preset 'valid))))
+
 (ert-deftest org-typography-spacing-follows-local-edits ()
   (org-typography-test--buffer "中A文\n\n第2章\n"
     (setq-local org-typography-cjk-spacing 0.35)
@@ -364,7 +460,7 @@
       (should (equal (window-margins) '(1 . 2))))))
 
 (ert-deftest org-typography-export-does-not-change ()
-  (org-typography-test--buffer "* Example\n:PROPERTIES:\n:CUSTOM_ID: sample\n:END:\n\n中A文 ~code~\n\nAnother paragraph.\n"
+  (org-typography-test--buffer "* Example\n:PROPERTIES:\n:CUSTOM_ID: sample\n:END:\n\n中A文 ~code~ 128 GB\n\nAnother paragraph.\n"
     (let* ((org-export-use-babel nil)
            (org-html-htmlize-output-type nil)
            (org-latex-prefer-user-labels t)
@@ -378,6 +474,28 @@
       (should (org-typography-test--decorations))
       (should (equal html (funcall render 'html)))
       (should (equal tex (funcall render 'latex))))))
+
+(ert-deftest org-typography-font-families-are-opt-in ()
+  (org-typography-test--buffer "正文 Body\n"
+    (should-not org-typography-han-fonts)
+    (should-not org-typography-prose-fonts)
+    (cl-letf (((symbol-function 'org-typography--family)
+               (lambda (_) (ert-fail "Unexpected family lookup"))))
+      (dolist (preset '(writing reading compact))
+        (org-typography-set-preset preset)
+        (should-not org-typography--han-face)
+        (should-not (assq 'fixed-pitch face-remapping-alist))
+        (should-not (member :family (flatten-tree face-remapping-alist)))))))
+
+(ert-deftest org-typography-defers-to-mixed-pitch ()
+  (org-typography-test--buffer "正文 Body\n"
+    (setq-local mixed-pitch-mode t
+                org-typography-han-fonts '("Test Han")
+                org-typography-prose-fonts '("Test Latin"))
+    (org-typography-mode 1)
+    (should-not (assq 'default face-remapping-alist))
+    (should-not (assq 'org-table face-remapping-alist))
+    (should-not org-typography--han-face)))
 
 (ert-deftest org-typography-keeps-existing-prose-font ()
   (org-typography-test--buffer "Prose"

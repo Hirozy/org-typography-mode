@@ -9,7 +9,7 @@ compile:
 	$(BATCH) --eval '(setq byte-compile-error-on-warn t)' -f batch-byte-compile org-typography-mode.el
 
 test:
-	$(BATCH) -l org-typography-mode.el -l test/org-typography-test.el -f ert-run-tests-batch-and-exit
+	$(BATCH) -l org-typography-mode.el -l test/org-typography-test.el -l test/structure-test.el -f ert-run-tests-batch-and-exit
 
 demo:
 	$(GUI) "$(CURDIR)/example.org" --eval '(when (display-graphic-p) (set-frame-width nil 116))' --eval '(setq-local org-typography-cjk-spacing 0.35)' -f org-typography-mode

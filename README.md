@@ -1,12 +1,12 @@
 # org-typography-mode
 
-A buffer-local reading and writing mode for Org. It centers prose in wide windows, gives headings and paragraphs different amounts of space, and keeps code and tables in a fixed-pitch font. Optional spacing separates Han characters from adjacent ASCII letters and digits on screen.
+A buffer-local reading and writing mode for Org. It centers prose in wide windows, gives headings and paragraphs different amounts of space, and keeps code and tables in a fixed-pitch font. It keeps measurements like `128 GB` together. Optional spacing separates Han characters from Latin text and numbers on screen.
 
-The package uses Emacs and bundled Org. It does not change your files, key bindings, theme, fill column or export settings. See the [Chinese design notes](docs/design.zh-CN.md) for the layout decisions and the division of work with org-modern.
+The package uses Emacs and bundled Org. It requires no particular font or font package. It does not change your files, key bindings, theme, fill column or export settings. See the [Chinese design notes](docs/design.zh-CN.md) for the layout decisions and the division of work with org-modern.
 
 ![Stock Org at left, Writing at right. Both windows show the same section of example.org.](docs/images/writing-light.png)
 
-[Dark theme](docs/images/writing-dark.png) · [Writing 0.1 and 0.2](docs/images/writing-update.png) · [Lists and quotations in a narrow window](docs/images/details-light.png) · [Optional Han spacing](docs/images/han-spacing.png)
+[Dark theme](docs/images/writing-dark.png) · [Writing 0.1 and 0.2](docs/images/writing-update.png) · [Lists and quotations in a narrow window](docs/images/details-light.png) · [Optional Han spacing](docs/images/han-spacing.png) · [Reading and line breaks](docs/images/reading-breaks.png)
 
 ## Try it
 
@@ -26,10 +26,12 @@ Split the window, increase the text size, then toggle the mode off. Each window 
 | Preset | Target width | Extra leading | Prose | Use |
 | --- | ---: | ---: | --- | --- |
 | `compact` | Existing | Existing | Existing | Scan a task list or outline |
-| `writing` (default) | 80 columns | 30% | Variable pitch | Edit a technical note |
-| `reading` | 72 columns | 42% | Variable pitch | Read longer paragraphs |
+| `writing` (default) | 42 Han characters | 30% | Variable pitch | Edit a technical note |
+| `reading` | 39 Han characters | 42% | Variable pitch | Read longer paragraphs |
 
-Width is measured in approximate fixed-pitch columns. Actual line lengths depend on the font and script. Leading is added to the normal line height. Emacs 31 splits it above and below each line. Earlier versions apply it below. Text terminals can display wrapping and margins but have limited font and spacing support.
+Graphical Emacs measures the width of `水` in the current prose font. Margins follow the text scale and round to whole columns, so the number of glyphs on a line can vary. Without font metrics, Writing and Reading fall back to 80 and 72 fixed-pitch columns. A custom preset with only `:width` still uses columns.
+
+Leading is added to the normal line height. Emacs 31 splits it above and below each line. Earlier versions apply it below. Text terminals can display wrapping and margins but have limited font and spacing support.
 
 Heading sizes account for relative enlargement in the theme. A single empty line above a heading provides the space for that level. If there is no empty line, the preceding newline supplies the extra space, including before a wrapped heading. Consecutive headings sit closer together. Repeated blank lines are preserved.
 
@@ -51,24 +53,49 @@ For a manual trial, omit the hook and use the toggle in an Org buffer. To load t
 
 ## Customize
 
-The mode respects an existing buffer font and leaves prose fonts to mixed-pitch when it is active. If `variable-pitch` uses generic sans serif, the mode tries `org-typography-prose-fonts` in order. It chooses a Han family separately from `org-typography-han-fonts`. Set either list to nil to keep Emacs's selection. If `fixed-pitch` is generic and your default font is monospaced, the mode keeps that font for code and tables. Run `M-x org-typography-refresh` after changing themes or options.
+### Fonts
+
+As of 0.3, both font lists default to `nil`. Writing and Reading use the Emacs `variable-pitch` and `fixed-pitch` faces without selecting font families or changing frame fontsets. The mode respects an existing buffer face and lets mixed-pitch handle fonts when active. Remove `variable-pitch` from `org-typography-features` to manage both faces yourself.
+
+If you want specific prose fonts, supply your own lists. Each list uses its first installed family. The Latin fallback applies only when `variable-pitch` is a generic sans family. The Han choice covers prose and headings, including text after curly quotes and dashes. Code and tables keep their fixed-pitch settings.
+
+```emacs-lisp
+;; Optional examples. Omit both lines to use your Emacs font choices.
+(setq org-typography-prose-fonts '("Helvetica Neue" "Noto Sans"))
+(setq org-typography-han-fonts '("PingFang SC" "Noto Sans CJK SC"))
+```
+
+Run `M-x org-typography-refresh` in an active buffer after changing themes or options.
+
+### Presets
 
 ```emacs-lisp
 ;; Run after loading the package.
 (setq org-typography-preset 'reading)
 (setq org-typography-cjk-spacing 0.35)  ; nil by default
 
-;; Add a personal preset without changing the bundled ones.
-(setf (alist-get 'notebook org-typography-presets)
-      '(:width 88 :spacing 0.2 :variable-pitch t :paragraph 0.7
-        :heights (1.4 1.2 1.1 1.0) :above (0.6 0.35 0.2)))
+;; Measure English prose in multiples of the width of a–z.
+(let ((layout (copy-sequence (alist-get 'reading org-typography-presets))))
+  (setq layout (plist-put layout :measure '(alphabet . 2.8)))
+  (setq layout (plist-put layout :inline-code-height 0.96))
+  (setf (alist-get 'english-reading org-typography-presets) layout))
 ```
 
-`:heights` starts at the document title. `:above` starts at the first outline level. The last number repeats for deeper levels. `:paragraph` scales a single empty separator line. `:metadata-height` scales metadata, block markers and footnote labels. `:quote-indent` sets an inset in character widths. `:list-indent` and `:tags` are switches. Select the new preset with `M-x org-typography-set-preset RET notebook RET`.
+Select the new layout with `M-x org-typography-set-preset RET english-reading RET`. Set `:measure` to `(han . 40)` for a target of 40 Han characters, or to `nil` to use `:width`.
 
-### CJK text
+- `:heights` starts at the document title. `:above` starts at the first outline level. The last number repeats for deeper levels. `:paragraph` scales a single empty separator line.
+- `:metadata-height` scales metadata, block markers and footnote labels. `:quote-indent` sets an inset in character widths. `:list-indent` and `:tags` are switches.
+- `detail-sizes` lets you scale quotations (`:quote-height`, 0.96), caption text (`:caption-height`, 0.90) and footnote bodies (`:footnote-height`, 0.90) in Writing and Reading. Inline code keeps its original size unless you set `:inline-code-height`. This option leaves source blocks alone.
 
-`cjk-wrap` enables category-based wrapping and loads Emacs's kinsoku rules for punctuation. The independent `org-typography-cjk-spacing` option sets a visual gap in fractions of a character cell. Only plain paragraph text is eligible. Existing spaces, code, links, table cells and markup are left alone. The gaps disappear when copying plain text or exporting. On a document with many script boundaries this optional feature adds extra work during fontification.
+### Line breaks and mixed text
+
+![Reading at the same width with natural breaks on the left and adjusted breaks and Han spacing on the right.](docs/images/reading-breaks.png)
+
+- `keep-units` keeps a number and its unit together across a single ordinary space in prose. All presets use it. Customize the case-sensitive list `org-typography-units` or set it to `nil`. You can still search for `12.8 ms` and move the cursor across the space.
+- Reading enables experimental `:avoid-runts`. It keeps a short final English word with its neighbor. On graphical displays, it checks visible Chinese paragraphs when idle. If the last row has only one or two characters including punctuation, it tries to move a short closing clause or a few more characters onto that row. Each window gets its own breaks. Remove `avoid-runts` from `org-typography-features` to keep natural paragraph endings.
+- `cjk-wrap` enables category-based wrapping and loads Emacs's kinsoku rules for punctuation. The independent option `org-typography-cjk-spacing` adds space around Latin text, numbers and terms such as `C++`, `C#` and `10%`. A value of `0.35` gives a gap of about 17.5% of the current width of `水`, or 0.35 character cells without font metrics.
+
+Spacing and break adjustments affect plain prose. They skip Org code, links and tables. They never insert spaces or newlines into the text you copy or export.
 
 ### Mixed-script tables
 

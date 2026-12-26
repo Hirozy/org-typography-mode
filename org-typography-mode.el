@@ -1,6 +1,6 @@
 ;;; org-typography-mode.el --- Reading and writing layouts for Org -*- lexical-binding: t; -*-
 
-;; Version: 0.2.0
+;; Version: 0.3.0
 ;; Package-Requires: ((emacs "29.1"))
 ;; Keywords: faces, outlines, text
 
@@ -25,21 +25,29 @@
 
 (defcustom org-typography-presets
   '((compact :heights (1.12 1.05 1.0))
-    (writing :width 80 :spacing 0.30 :variable-pitch t :paragraph 0.60
+    (writing :width 80 :measure (han . 42) :spacing 0.30 :variable-pitch t :paragraph 0.60
              :metadata-height 0.90 :quote-indent 2.0 :list-indent t :tags t
+             :quote-height 0.96 :caption-height 0.90 :footnote-height 0.90
              :heights (1.60 1.42 1.23 1.10 1.0)
              :above (1.35 1.10 0.85 0.65))
-    (reading :width 72 :spacing 0.42 :variable-pitch t :paragraph 0.70
+    (reading :width 72 :measure (han . 39) :spacing 0.42 :variable-pitch t :paragraph 0.70
+             :avoid-runts t
              :metadata-height 0.90 :quote-indent 2.5 :list-indent t :tags t
+             :quote-height 0.96 :caption-height 0.90 :footnote-height 0.90
              :heights (1.72 1.50 1.30 1.15 1.0)
              :above (1.55 1.25 0.95 0.75)))
   "Alist of layout names and property lists.
-:width is the target measure in fixed-pitch columns.
+:width is the target in fixed-pitch columns, also used as a fallback.
+:measure overrides :width on a GUI with (han . COUNT) widths of 水
+or (alphabet . COUNT) widths of the lowercase Latin alphabet.
 :spacing is extra leading as a fraction of the frame line height.
 :metadata-height scales metadata and block markers relative to prose.
+:inline-code-height, :quote-height, :caption-height and :footnote-height
+optionally scale inline literals, quotations, captions and footnotes.
 :quote-indent insets quoted text by a number of character widths.
 :list-indent aligns wrapped list items with their first word.
 :tags positions plain Org tags at the right edge of the window.
+:avoid-runts enables experimental paragraph ending adjustments.
 :paragraph scales single blank lines between paragraphs.  A blank
 line immediately after a heading receives half that height.
 :variable-pitch requests proportional prose with fixed-pitch code.
@@ -57,7 +65,7 @@ aspect of the existing layout alone."
 (defcustom org-typography-features
   '(wrap margins line-spacing headings heading-spacing paragraph-spacing
          variable-pitch cjk-wrap table-align metadata quote-indent
-         list-indent tags)
+         list-indent tags detail-sizes keep-units avoid-runts)
   "Features managed by the mode, subject to the selected preset.
 Remove a feature to let a different package control it.
 Call `org-typography-refresh' to apply changes to the current buffer."
@@ -65,19 +73,17 @@ Call `org-typography-refresh' to apply changes to the current buffer."
               (const headings) (const heading-spacing) (const paragraph-spacing)
               (const variable-pitch) (const cjk-wrap) (const table-align)
               (const metadata) (const quote-indent) (const list-indent)
-              (const tags)))
+              (const tags) (const detail-sizes) (const keep-units)
+              (const avoid-runts)))
 
-(defcustom org-typography-prose-fonts
-  '("Helvetica Neue" "Segoe UI" "Noto Sans")
-  "Preferred text families when `variable-pitch' uses generic sans serif.
-Use the first installed family.  Nil always keeps the Emacs face."
+(defcustom org-typography-prose-fonts nil
+  "Optional fallback families for a generic `variable-pitch' face.
+Use the first installed family.  By default Emacs chooses the font."
   :type '(repeat string))
 
-(defcustom org-typography-han-fonts
-  '("PingFang SC" "Noto Sans CJK SC" "Source Han Sans SC"
-    "Microsoft YaHei" "Hiragino Sans GB")
-  "Preferred families for Chinese prose and headings, in order.
-Use nil to keep the existing font selection.  This option does not
+(defcustom org-typography-han-fonts nil
+  "Optional families for Chinese prose and headings, in order.
+By default Emacs chooses the font.  This option does not
 modify frame fontsets or change the typeface of code and tables."
   :type '(repeat string))
 
@@ -90,11 +96,23 @@ modify frame fontsets or change the typeface of code and tables."
   :type '(repeat face))
 
 (defcustom org-typography-cjk-spacing nil
-  "Width of a visual gap between Han characters and ASCII letters or digits.
-Use a fraction of a canonical character width, for example 0.35.
+  "Visual gap between Han characters and adjacent Latin text or numbers.
+Use a fraction of a half-width character.  For example, 0.35 gives
+17.5% of the measured width of 水.  Without font metrics, use a
+fraction of the frame's canonical character width.
 Nil disables this optional feature.  Only plain paragraph text is
 eligible.  No spaces are inserted into the buffer."
   :type '(choice (const :tag "Off" nil) float))
+
+(defcustom org-typography-units
+  '("ns" "µs" "μs" "us" "ms" "s" "min" "h"
+    "Hz" "kHz" "MHz" "GHz" "mm" "cm" "m" "km" "mg" "g" "kg"
+    "mV" "V" "mA" "A" "W" "kW" "°C" "℃" "°F" "px" "pt"
+    "B" "KB" "kB" "MB" "GB" "TB" "PB" "KiB" "MiB" "GiB" "TiB"
+    "MB/s" "GB/s" "TB/s" "Mbps" "Gbps" "TFLOPS" "TOPS")
+  "Case-sensitive units to keep with their preceding number in prose.
+Only a single ordinary space is eligible.  Nil disables this feature."
+  :type '(repeat string))
 
 (defvar org-typography-mode)
 (defvar-local org-typography--layout nil)
@@ -104,11 +122,18 @@ eligible.  No spaces are inserted into the buffer."
 (defvar-local org-typography--above nil)
 (defvar-local org-typography--paragraph nil)
 (defvar-local org-typography--gap nil)
+(defvar-local org-typography--gap-width nil)
+(defvar-local org-typography--space-width 1)
 (defvar-local org-typography--han-face nil)
 (defvar-local org-typography--tables nil)
 (defvar-local org-typography--quote-prefix nil)
 (defvar-local org-typography--lists nil)
 (defvar-local org-typography--tags nil)
+(defvar-local org-typography--details nil)
+(defvar-local org-typography--unit-regexp nil)
+(defvar-local org-typography--avoid-runts nil)
+(defvar-local org-typography--tail-timer nil)
+(defvar-local org-typography--tail-breaks nil)
 
 (defun org-typography--get (key)
   "Return KEY from the active preset."
@@ -162,25 +187,22 @@ eligible.  No spaces are inserted into the buffer."
     ;; Each cookie must have a distinct identity, even when another mode
     ;; already remaps a face to the same font.
     (unless (bound-and-true-p buffer-face-mode)
-      ;; A generic fixed-pitch family can resolve to a different typeface
-      ;; from the user's normal programming font.  Keep that font for code.
-      (let ((font (face-attribute 'default :font)))
-        (when (and (display-graphic-p) (fontp font)
-                   (memq (font-get font :spacing) '(100 110))
-                   (member (face-attribute 'fixed-pitch :family nil t)
-                           '("Monospace" "monospace")))
-          (org-typography--remap 'fixed-pitch
-                                 (list :family (face-attribute 'default :family)))))
-      (let ((family (and (member (face-attribute 'variable-pitch :family nil t)
+      (let ((family (and org-typography-prose-fonts
+                         (member (face-attribute 'variable-pitch :family nil t)
                                  '("Sans Serif" "Sans" "sans-serif" "sans"))
                          (org-typography--family org-typography-prose-fonts)))
-            (han (org-typography--family org-typography-han-fonts)))
+            (han (and org-typography-han-fonts
+                      (org-typography--family org-typography-han-fonts))))
         (org-typography--remap 'default
                                (append (list :inherit 'variable-pitch)
                                        (and family (list :family family))))
         (when han (setq org-typography--han-face (list :family han)))))
     (dolist (face org-typography-fixed-pitch-faces)
       (org-typography--remap face (list :inherit 'fixed-pitch))))
+  (let ((height (org-typography--get :inline-code-height)))
+    (when (and height (memq 'detail-sizes org-typography-features))
+      (dolist (face '(org-code org-verbatim))
+        (org-typography--remap face (list :height height)))))
   (let ((height (org-typography--get :metadata-height)))
     (when (and height (memq 'metadata org-typography-features))
       (dolist (face '(org-document-info-keyword org-drawer org-property-value
@@ -221,19 +243,45 @@ eligible.  No spaces are inserted into the buffer."
                return original))
      (t current))))
 
+(defun org-typography--sample-width (window unit)
+  "Measure a UNIT of prose in WINDOW, including buffer-local face remapping.
+Return nil on terminals and when the font lacks the sample glyphs."
+  (when (display-graphic-p (window-frame window))
+    (let* ((han (eq unit 'han))
+           (sample (propertize (pcase unit
+                                 ('han "水")
+                                 ('space " ")
+                                 ('alphabet "abcdefghijklmnopqrstuvwxyz"))
+                               'face (if (and han org-typography--han-face)
+                                         (list org-typography--han-face 'default)
+                                       'default)))
+           (font (font-at 0 window sample))
+           (glyphs (and font (font-get-glyphs font 0 (length sample) sample))))
+      (when (and glyphs (cl-every #'identity glyphs))
+        (let ((pixels (cl-loop for glyph across glyphs sum (aref glyph 4))))
+          (and (> pixels 0) pixels))))))
+
+(defun org-typography--measure (window)
+  "Return the target width in pixels for WINDOW."
+  (let* ((measure (org-typography--get :measure))
+         (pixels (and measure (org-typography--sample-width window (car measure))))
+         (width (org-typography--get :width)))
+    (cond
+     (pixels (* pixels (cdr measure)))
+     ;; The named fixed-pitch face excludes the buffer's text scaling.
+     (width (* width (window-font-width window 'fixed-pitch)
+               (if (bound-and-true-p text-scale-mode)
+                   (expt text-scale-mode-step text-scale-mode-amount)
+                 1.0)))
+     (t (window-pixel-width window)))))
+
 (defun org-typography--fit (window)
   "Fit WINDOW and return its original and applied margins."
   (let* ((current (window-margins window))
          (original (org-typography--baseline window current))
          (left (or (car original) 0))
          (right (or (cdr original) 0))
-         ;; A named fixed-pitch face does not include the default face's
-         ;; buffer-local text scale when measured with window-font-width.
-         (scale (if (bound-and-true-p text-scale-mode)
-                    (expt text-scale-mode-step text-scale-mode-amount)
-                  1.0))
-         (columns (ceiling (* (org-typography--get :width) scale
-                              (window-font-width window 'fixed-pitch))
+         (columns (ceiling (org-typography--measure window)
                            (frame-char-width (window-frame window))))
          (extra (max 0 (- (+ (window-body-width window)
                               (or (car current) 0) (or (cdr current) 0))
@@ -261,7 +309,7 @@ sibling has already been refitted in this redisplay cycle."
 (defun org-typography--margins ()
   "Set up independent margins for each window."
   (when (and (memq 'margins org-typography-features)
-             (org-typography--get :width)
+             (or (org-typography--get :width) (org-typography--get :measure))
              (not (bound-and-true-p visual-fill-column-mode)))
     (add-hook 'window-size-change-functions #'org-typography--fit-all nil t)
     (add-hook 'window-buffer-change-functions #'org-typography--forget nil t)
@@ -325,14 +373,32 @@ at LIMIT when its preceding newline belongs to this region."
         (cl-some (lambda (f) (memq f faces)) face)
       (memq face faces))))
 
+(defun org-typography--style-runs (beg end face excluded)
+  "Apply FACE to visible text from BEG to END, skipping EXCLUDED faces."
+  (while (< beg end)
+    (let ((next (min (next-single-property-change beg 'face nil end)
+                     (next-single-char-property-change beg 'display nil end)
+                     (next-single-char-property-change beg 'invisible nil end))))
+      (unless (or (get-char-property beg 'display)
+                  (get-char-property beg 'invisible)
+                  (org-typography--has-face beg excluded))
+        (org-typography--overlay beg 'face face next))
+      (setq beg next))))
+
 (defun org-typography--han-runs (limit)
   "Use the chosen family on Han text within the fontified region up to LIMIT."
+  ;; The Chinese category also contains curly quotes, dashes and ellipses.
+  ;; Split at those symbols instead of choosing one font for the whole match.
   (while (re-search-forward "\\cc+" limit t)
-    (let ((beg (match-beginning 0)))
-      (when (and (memq (aref char-script-table (char-after beg)) '(han cjk-misc))
-                 (not (get-char-property beg 'display))
-                 (not (org-typography--has-face beg org-typography-fixed-pitch-faces)))
-        (org-typography--overlay beg 'face org-typography--han-face (point))))))
+    (let (start)
+      (cl-loop for pos from (match-beginning 0) to (point) do
+               (if (and (< pos (point))
+                        (memq (aref char-script-table (char-after pos)) '(han cjk-misc)))
+                   (unless start (setq start pos))
+                 (when start
+                   (org-typography--style-runs start pos org-typography--han-face
+                                               org-typography-fixed-pitch-faces)
+                   (setq start nil)))))))
 
 (defun org-typography--align-tags (limit)
   "Keep the tag group smaller than its headline and near the right edge."
@@ -378,7 +444,7 @@ at LIMIT when its preceding newline belongs to this region."
 
 (defun org-typography--quote-prefixes (limit)
   "Inset quoted paragraphs up to LIMIT, including their wrapped lines."
-  (let ((start (point)) (first t))
+  (let ((start (point)) (first t) (case-fold-search t))
     ;; A Font Lock region can begin halfway through a quote.
     (while (and (< (point) limit)
                 (or first (re-search-forward "^[ \t]*#\\+begin_quote\\b" limit t)))
@@ -387,12 +453,62 @@ at LIMIT when its preceding newline belongs to this region."
              (beg (and quote-block (org-element-property :contents-begin quote-block)))
              (end (and beg (min limit (org-element-property :contents-end quote-block)))))
         (when (and beg (< (max beg start) end))
-          (setq beg (max beg start))
-          (unless (or (get-char-property beg 'line-prefix)
-                      (get-char-property beg 'wrap-prefix))
-            (overlay-put (org-typography--overlay beg 'line-prefix org-typography--quote-prefix end)
-                         'wrap-prefix org-typography--quote-prefix))
+          ;; Later lines can have their own indentation or be a nested block.
+          (goto-char (max beg start))
+          (while (< (point) end)
+            (let ((stop (min end (line-end-position))))
+              (when (and (< (point) stop)
+                         (not (get-char-property (point) 'line-prefix))
+                         (not (get-char-property (point) 'wrap-prefix))
+                         (eq (org-element-type (org-element-at-point)) 'paragraph))
+                (overlay-put (org-typography--overlay
+                              (point) 'line-prefix org-typography--quote-prefix stop)
+                             'wrap-prefix org-typography--quote-prefix)))
+            (forward-line 1))
           (goto-char end))))))
+
+(defconst org-typography--detail-start
+  "^[ \t]*#\\+\\(?:begin_quote\\b\\|caption\\b\\)\\|^\\[fn:[-_[:word:]]+\\]")
+
+(defun org-typography--detail-sizes (limit)
+  "Scale quoted prose, footnote definitions and caption values up to LIMIT."
+  (when (memq 'detail-sizes org-typography-features)
+    (let ((case-fold-search t)
+          (caption-height (org-typography--get :caption-height))
+          (start (point))
+          ;; Always inspect the first line.  Font Lock can start in a block.
+          (through (1+ (point))))
+      (while (and (< (point) limit)
+                  (or (< (point) through)
+                      (re-search-forward org-typography--detail-start limit t)))
+        (beginning-of-line)
+        (let* ((element (org-element-at-point))
+               (type (org-element-type element))
+               (parent (org-element-lineage element '(quote-block footnote-definition) t))
+               (body-height (pcase (org-element-type parent)
+                              ('quote-block (org-typography--get :quote-height))
+                              ('footnote-definition (org-typography--get :footnote-height))))
+               (end (min limit (line-end-position)))
+               beg height)
+          (when body-height
+            (setq through (max through (org-element-property :end parent))))
+          (cond
+           ;; An affiliated caption belongs to the element that follows it.
+           ((and caption-height
+                 (or (and (eq type 'keyword)
+                          (equal (org-element-property :key element) "CAPTION"))
+                     (and (org-element-property :caption element)
+                          (< (point) (org-element-property :post-affiliated element))))
+                 (looking-at "[ \t]*#\\+caption\\(?:\\[.*?\\]\\)?:[ \t]*"))
+            (setq beg (match-end 0) height caption-height))
+           ((and body-height (memq type '(paragraph footnote-definition)))
+            (setq beg (max (point) (or (org-element-property :contents-begin element) end))
+                  height body-height)))
+          (when (and height beg)
+            (org-typography--style-runs
+             (max start beg) end (list :height height)
+             '(org-code org-verbatim org-footnote org-latex-and-related org-link))))
+        (forward-line 1)))))
 
 (defun org-typography--table-stops (table)
   "Return separator columns from the first horizontal rule in TABLE.
@@ -494,38 +610,172 @@ uses the actual fixed-pitch face width, so it follows text scaling."
 
 (defun org-typography--plain-end (paragraph limit)
   "Find a prefix of PARAGRAPH free of possible Org markup before LIMIT.
-An Org object needs ASCII punctuation.  After the first such
-character, defer to Org for every boundary, including across lines."
+A comma or period in a number cannot open an Org object.  After other
+ASCII punctuation, defer to Org, including across source lines."
   (save-excursion
     (goto-char (org-element-property :contents-begin paragraph))
     (let ((end (min limit (org-element-property :contents-end paragraph))))
-      (if (re-search-forward "[!-/:-@[-`{-~]" end t)
+      (if (re-search-forward (rx (any "!-+" "-" "/" ":-@" "[-`" "{-~")) end t)
           (1- (point))
         end))))
 
+(defun org-typography--update-spaces (&optional window)
+  "Recalculate virtual spaces when prose is shown or scaled."
+  (let* ((win (if (and (windowp window) (eq (window-buffer window) (current-buffer)))
+                  window (get-buffer-window (current-buffer) t)))
+         (pixels (and win org-typography--gap (org-typography--sample-width win 'han)))
+         (space (and win (or org-typography--unit-regexp org-typography--avoid-runts)
+                     (org-typography--sample-width win 'space))))
+    (setq org-typography--space-width (if space (list space) 1))
+    (when (and org-typography--gap (numberp org-typography-cjk-spacing))
+      (setq org-typography--gap-width
+            (if pixels
+                (list (max 1 (round (* 0.5 org-typography-cjk-spacing pixels))))
+              org-typography-cjk-spacing)))))
+
+(defconst org-typography--boundary
+  (rx (or (seq (category chinese) (any "A-Za-z0-9"))
+          (seq (or (any "A-Za-z0-9") "C++" "C#" "F#" (seq digit (any "%‰")))
+               (category chinese)))))
+
+(defun org-typography--plain-at (pos &optional cache limit)
+  "Return the paragraph if POS is visible plain prose.
+For a forward scan to LIMIT, CACHE holds the current paragraph and
+the end of its markup-free prefix.  Reuse it only during this scan."
+  (unless (or (get-char-property pos 'display) (get-char-property pos 'invisible))
+    (save-excursion
+      (goto-char pos)
+      (let ((paragraph (car cache)))
+        (unless (and paragraph (< pos (org-element-property :contents-end paragraph)))
+          (let ((element (org-element-at-point)))
+            (setq paragraph (and (eq (org-element-type element) 'paragraph)
+                                 (>= pos (org-element-property :contents-begin element))
+                                 element)))
+          (when (and cache paragraph)
+            (setcar cache paragraph)
+            (setcdr cache (org-typography--plain-end paragraph limit))))
+        (and paragraph
+             (or (and cache (< pos (cdr cache)))
+                 (eq (org-element-type (org-element-context paragraph)) 'paragraph))
+             paragraph)))))
+
 (defun org-typography--gaps (limit)
-  "Add gaps at Han/ASCII boundaries in plain prose up to LIMIT."
+  "Add gaps around Latin text, technical terms and percentages up to LIMIT."
   (let ((case-fold-search nil)
-        (plain-end (point))
-        paragraph)
+        (cache (cons nil nil)))
     ;; The Chinese category includes punctuation.  Check the script too.
-    (while (re-search-forward "\\(?:\\cc[A-Za-z0-9]\\|[A-Za-z0-9]\\cc\\)" limit t)
+    (while (re-search-forward org-typography--boundary limit t)
       ;; Resume on the second character, so 中A文 has two boundaries.
       (backward-char)
       (when (and (or (org-typography--han-p (point))
                      (org-typography--han-p (1- (point))))
-                 (not (get-char-property (point) 'display)))
-        (unless (and paragraph (< (point) (org-element-property :contents-end paragraph)))
-          (let ((element (org-element-at-point)))
-            (setq paragraph (and (eq (org-element-type element) 'paragraph)
-                                 (>= (point) (org-element-property :contents-begin element))
-                                 element))
-            (when paragraph
-              (setq plain-end (org-typography--plain-end paragraph limit)))))
-        (when (and paragraph
-                   (or (< (point) plain-end)
-                       (eq (org-element-type (org-element-context paragraph)) 'paragraph)))
-          (org-typography--overlay (point) 'before-string org-typography--gap))))))
+                 (org-typography--plain-at (point) cache limit))
+        (org-typography--overlay (point) 'before-string org-typography--gap)))))
+
+(defun org-typography--join (space &optional cache limit)
+  "Display the source character at SPACE as a nonbreaking space.
+Replacing a space with a plain display string still allows a line break.
+Use an after-string and a list display spec so point can visit both sides.
+Pass CACHE and LIMIT to `org-typography--plain-at'."
+  (when (and (not (get-char-property space 'after-string))
+             (org-typography--plain-at space cache limit))
+    ;; A stretch glyph uses the ordinary prose space width without
+    ;; triggering the warning face for nonbreaking spaces in the source.
+    (overlay-put (org-typography--overlay space 'display (list ""))
+                 'after-string (propertize "\u00a0" 'cursor t 'display
+                                           '(space :width org-typography--space-width)))))
+
+(defun org-typography--keep-units (limit)
+  "Join numbers to matching units in plain prose up to LIMIT."
+  (let ((case-fold-search nil)
+        (cache (cons nil nil)))
+    (while (re-search-forward org-typography--unit-regexp limit t)
+      ;; Check the number only after finding a unit.  Searching for a
+      ;; full number first repeatedly rescans long runs of digits.
+      (let ((space (1+ (match-beginning 0))))
+        (when (and (not (looking-at-p "[A-Za-z0-9_]"))
+                   (save-excursion
+                     (goto-char space)
+                     (skip-chars-backward "0-9.,")
+                     ;; Reject identifiers such as IPv4 and HBM3.
+                     (zerop (skip-chars-backward "A-Za-z_"))))
+          (org-typography--join space cache limit))))))
+
+(defun org-typography--paragraph-end-p (end)
+  "Check that END finishes a paragraph, including one at end of buffer."
+  (let ((paragraph (org-typography--plain-at (1- end))))
+    (and paragraph
+         (<= (org-element-property :contents-end paragraph) (1+ end)))))
+
+(defun org-typography--last-words (limit)
+  "Keep a short final English word with its neighbor up to LIMIT."
+  (let ((case-fold-search nil))
+    (while (re-search-forward
+            "\\b[A-Za-z]\\{1,14\\}\\( \\)[A-Za-z]\\{1,10\\}[.!?]?$" limit t)
+      (let ((space (match-beginning 1)))
+        (when (org-typography--paragraph-end-p (point))
+          (org-typography--join space))))))
+
+(defun org-typography--tail-start (beg)
+  "Prefer a nearby clause boundary to the last three Han letters at BEG."
+  (let ((pos beg))
+    (while (and (> pos (- beg 5)) (> pos (line-beginning-position))
+                (org-typography--han-p (1- pos)))
+      (setq pos (1- pos)))
+    (if (memq (char-before pos) '(?， ?。 ?！ ?？ ?、 ?： ?；))
+        pos
+      beg)))
+
+(defun org-typography--han-tails (window)
+  "Move a few Han characters to a very short final row in WINDOW.
+Only inspect visible plain paragraph endings, after normal line wrapping."
+  (let ((limit (min (point-max) (or (window-end window) (point-min)))))
+    (goto-char (max (point-min) (window-start window)))
+    (while (and (< (point) limit) (re-search-forward "\\cc\\cc\\cc[。！？]?$" limit t))
+      (let ((beg (match-beginning 0))
+            (end (point)))
+        (when (and (> (- beg (line-beginning-position)) 5)
+                   (cl-loop for p from beg below (+ beg 3) always (org-typography--han-p p))
+                   (not (get-char-property beg 'wrap-prefix))
+                   (not (get-char-property beg 'line-prefix))
+                   (not (get-char-property beg 'display))
+                   (not (get-char-property beg 'before-string window))
+                   (not (get-char-property beg 'invisible))
+                   (save-excursion
+                     (backward-char)
+                     (vertical-motion 0 window)
+                     (<= 1 (- end (point)) 2))
+                   (org-typography--paragraph-end-p end))
+          ;; Each window can wrap at a different position.  The newline
+          ;; exists only on screen and never replaces a source character.
+          (let ((ov (org-typography--overlay (org-typography--tail-start beg)
+                                             'before-string "\n")))
+            (overlay-put ov 'window window)
+            (push ov org-typography--tail-breaks)))))))
+
+(defun org-typography--balance-visible (buffer)
+  "Recompute experimental Han breaks in visible windows of BUFFER."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (when org-typography--tail-timer (cancel-timer org-typography--tail-timer))
+      (setq org-typography--tail-timer nil)
+      (mapc #'delete-overlay org-typography--tail-breaks)
+      (setq org-typography--tail-breaks nil)
+      (when (and org-typography--avoid-runts word-wrap (not truncate-lines))
+        (save-excursion
+          (save-match-data
+            (dolist (window (get-buffer-window-list buffer nil 'visible))
+              (when (and (display-graphic-p (window-frame window))
+                         (> (window-body-width window) 20))
+                (org-typography--han-tails window)))))))))
+
+(defun org-typography--schedule-tails (&rest _)
+  "Coalesce layout changes and keep visual motion outside Font Lock."
+  (when (and org-typography--avoid-runts (not org-typography--tail-timer)
+             (display-graphic-p) (get-buffer-window (current-buffer) t))
+    (setq org-typography--tail-timer
+          (run-with-idle-timer 0.12 nil #'org-typography--balance-visible
+                               (current-buffer)))))
 
 (defun org-typography--decorate (limit)
   "Refresh only the stretch requested by Font Lock, up to LIMIT."
@@ -544,8 +794,15 @@ character, defer to Org for every boundary, including across lines."
         (save-excursion (org-typography--list-prefixes limit)))
       (when org-typography--quote-prefix
         (save-excursion (org-typography--quote-prefixes limit)))
+      (when org-typography--details
+        (save-excursion (org-typography--detail-sizes limit)))
       (when org-typography--paragraph
         (save-excursion (org-typography--paragraphs limit)))
+      (when org-typography--unit-regexp
+        (save-excursion (org-typography--keep-units limit)))
+      (when org-typography--avoid-runts
+        (save-excursion (org-typography--last-words limit))
+        (org-typography--schedule-tails))
       (when org-typography--gap
         (org-typography--gaps limit))))
   nil)
@@ -574,7 +831,17 @@ character, defer to Org for every boundary, including across lines."
                                     (org-typography--get :list-indent))
           org-typography--tags (and (memq 'tags org-typography-features)
                                    (org-typography--get :tags))))
-  (setq org-typography--tables
+  (setq org-typography--unit-regexp
+        (and (memq 'keep-units org-typography-features)
+             org-typography-units
+             (concat "[0-9] " (regexp-opt org-typography-units)))
+        org-typography--avoid-runts
+        (and (memq 'avoid-runts org-typography-features)
+             (org-typography--get :avoid-runts))
+        org-typography--details
+        (and (memq 'detail-sizes org-typography-features)
+             (cl-some #'org-typography--get '(:quote-height :footnote-height :caption-height)))
+        org-typography--tables
         (and (display-graphic-p) (memq 'table-align org-typography-features))
         org-typography--above
         (and (memq 'heading-spacing org-typography-features)
@@ -584,8 +851,14 @@ character, defer to Org for every boundary, including across lines."
              (org-typography--get :paragraph))
         org-typography--gap
         (and org-typography-cjk-spacing (> org-typography-cjk-spacing 0)
-             (propertize " " 'display
-                         (list 'space :width org-typography-cjk-spacing))))
+             (propertize " " 'display '(space :width org-typography--gap-width))))
+  (when (or org-typography--gap org-typography--unit-regexp org-typography--avoid-runts)
+    (add-hook 'text-scale-mode-hook #'org-typography--update-spaces nil t)
+    (add-hook 'window-buffer-change-functions #'org-typography--update-spaces nil t)
+    (org-typography--update-spaces))
+  (when org-typography--avoid-runts
+    (dolist (hook '(window-size-change-functions window-scroll-functions text-scale-mode-hook))
+      (add-hook hook #'org-typography--schedule-tails nil t)))
   (when (or org-typography--above org-typography--paragraph)
     (add-hook 'jit-lock-after-change-extend-region-functions
               #'org-typography--extend nil t))
@@ -596,6 +869,7 @@ character, defer to Org for every boundary, including across lines."
 (defun org-typography--decorated-p ()
   "Return non-nil when this layout uses Font Lock decorations."
   (or org-typography--above org-typography--paragraph org-typography--gap
+      org-typography--details org-typography--unit-regexp org-typography--avoid-runts
       org-typography--han-face org-typography--tables org-typography--tags
       org-typography--lists org-typography--quote-prefix))
 
@@ -603,6 +877,12 @@ character, defer to Org for every boundary, including across lines."
   "Release this buffer's typography, including inaccessible overlays."
   (remove-hook 'change-major-mode-hook #'org-typography--clear t)
   (remove-hook 'kill-buffer-hook #'org-typography--clear t)
+  (remove-hook 'text-scale-mode-hook #'org-typography--update-spaces t)
+  (remove-hook 'window-buffer-change-functions #'org-typography--update-spaces t)
+  (dolist (hook '(window-size-change-functions window-scroll-functions text-scale-mode-hook))
+    (remove-hook hook #'org-typography--schedule-tails t))
+  (when org-typography--tail-timer (cancel-timer org-typography--tail-timer))
+  (setq org-typography--tail-timer nil org-typography--tail-breaks nil)
   (remove-hook 'jit-lock-after-change-extend-region-functions
                #'org-typography--extend t)
   (when (org-typography--decorated-p)
@@ -611,9 +891,12 @@ character, defer to Org for every boundary, including across lines."
       (widen)
       (remove-overlays (point-min) (point-max) 'org-typography t)))
   (setq org-typography--above nil org-typography--paragraph nil
-        org-typography--gap nil org-typography--han-face nil
+        org-typography--gap nil org-typography--gap-width nil
+        org-typography--space-width 1 org-typography--han-face nil
         org-typography--tables nil org-typography--tags nil
-        org-typography--lists nil org-typography--quote-prefix nil)
+        org-typography--lists nil org-typography--quote-prefix nil
+        org-typography--details nil org-typography--unit-regexp nil
+        org-typography--avoid-runts nil)
   (org-typography--restore-margins)
   (mapc #'face-remap-remove-relative org-typography--cookies)
   (setq org-typography--cookies nil org-typography--layout nil)
@@ -625,14 +908,20 @@ character, defer to Org for every boundary, including across lines."
                     (user-error "Unknown Org typography preset: %s" name)))
          (options (cdr entry)))
     ;; Report malformed presets at selection time, outside redisplay.
-    (dolist (key '(:width :spacing :metadata-height :quote-indent :paragraph :heights :above))
+    (dolist (key '(:width :measure :spacing :metadata-height :quote-indent
+                   :inline-code-height :quote-height :caption-height :footnote-height
+                   :paragraph :heights :above))
       (let ((value (plist-get options key)))
         (when value
           (unless (pcase key
                     (:width (and (integerp value) (> value 0)))
+                    (:measure (and (consp value) (memq (car value) '(han alphabet))
+                                   (numberp (cdr value)) (> (cdr value) 0)))
                     ((or :spacing :quote-indent)
                      (and (numberp value) (>= value 0)))
-                    ((or :paragraph :metadata-height) (and (floatp value) (> value 0)))
+                    ((or :paragraph :metadata-height :inline-code-height
+                         :quote-height :caption-height :footnote-height)
+                     (and (floatp value) (> value 0)))
                     (_ (and (proper-list-p value)
                             (cl-every (lambda (x)
                                         (and (numberp x)
