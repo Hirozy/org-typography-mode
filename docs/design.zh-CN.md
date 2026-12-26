@@ -4,7 +4,7 @@
 
 在项目目录运行 `make demo`，用 `M-x org-typography-set-preset` 切换布局。选择 `compact` 浏览大纲，选择 `writing` 编辑笔记，选择 `reading` 阅读长文。用 `M-x org-typography-mode` 关闭排版。示例在独立的 Emacs 中运行，不会加载个人配置。
 
-可以直接对比原生 Org 和写作布局的[浅色截图](images/writing-light.png)与[深色截图](images/writing-dark.png)。[0.1 和 0.2 版写作布局的对比图](images/writing-update.png)保留了相同的窗口宽度和原文，方便观察标题、段间留白和表格的变化。
+[浅色截图](images/writing-light.png)和[深色截图](images/writing-dark.png)并排展示了原生 Org 和写作布局，方便比较标题、段间留白和表格对齐效果。
 
 ## 从一篇技术笔记看分工
 
@@ -33,7 +33,7 @@
 
 ### 字体和行宽
 
-从 0.3 版开始，`org-typography-prose-fonts` 和 `org-typography-han-fonts` 默认为 `nil`。写作和阅读布局沿用 Emacs 的 `variable-pitch` 和 `fixed-pitch` 设置。包不会改动全局字体集。已有的 `buffer-face-mode` 正文字体也会保留。如果想完全自行管理字体，可以从 `org-typography-features` 中移除 `variable-pitch`。
+`org-typography-prose-fonts` 和 `org-typography-han-fonts` 默认为 `nil`。写作和阅读布局沿用 Emacs 的 `variable-pitch` 和 `fixed-pitch` 设置。包不会改动全局字体集。已有的 `buffer-face-mode` 正文字体也会保留。如果想完全自行管理字体，可以从 `org-typography-features` 中移除 `variable-pitch`。
 
 在图形界面中，可以按需设置[中西文候选字体](../README.md#fonts)。西文候选列表仅在 `variable-pitch` 使用通用无衬线字体时生效。中文候选列表用于正文和标题，包括引号、破折号或省略号后的汉字。代码和表格仍沿用原有等宽字体设置。
 

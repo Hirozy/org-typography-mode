@@ -6,7 +6,7 @@ The package uses Emacs and bundled Org. It requires no particular font or font p
 
 ![Stock Org at left, Writing at right. Both windows show the same section of example.org.](docs/images/writing-light.png)
 
-[Dark theme](docs/images/writing-dark.png) · [Writing 0.1 and 0.2](docs/images/writing-update.png) · [Lists and quotations in a narrow window](docs/images/details-light.png) · [Optional Han spacing](docs/images/han-spacing.png) · [Reading and line breaks](docs/images/reading-breaks.png)
+[Dark theme](docs/images/writing-dark.png) · [Lists and quotations in a narrow window](docs/images/details-light.png) · [Optional Han spacing](docs/images/han-spacing.png) · [Reading and line breaks](docs/images/reading-breaks.png)
 
 ## Try it
 
@@ -55,7 +55,7 @@ For a manual trial, omit the hook and use the toggle in an Org buffer. To load t
 
 ### Fonts
 
-As of 0.3, both font lists default to `nil`. Writing and Reading use the Emacs `variable-pitch` and `fixed-pitch` faces without selecting font families or changing frame fontsets. The mode respects an existing buffer face and lets mixed-pitch handle fonts when active. Remove `variable-pitch` from `org-typography-features` to manage both faces yourself.
+Both font lists default to `nil`. Writing and Reading use the Emacs `variable-pitch` and `fixed-pitch` faces without selecting font families or changing frame fontsets. The mode respects an existing buffer face and lets mixed-pitch handle fonts when active. Remove `variable-pitch` from `org-typography-features` to manage both faces yourself.
 
 If you want specific prose fonts, supply your own lists. Each list uses its first installed family. The Latin fallback applies only when `variable-pitch` is a generic sans family. The Han choice covers prose and headings, including text after curly quotes and dashes. Code and tables keep their fixed-pitch settings.
 
